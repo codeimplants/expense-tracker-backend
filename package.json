@@ -1,0 +1,61 @@
+{
+  "name": "expense-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "db": "node scripts/db.mjs",
+    "demo": "tsx scripts/demo.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node --enable-source-maps dist/server.js",
+    "start:dev": "node scripts/with-env.mjs dev dist/server.js",
+    "start:prod": "node scripts/with-env.mjs prod dist/server.js",
+    "migrate": "node --enable-source-maps dist/migrate.js",
+    "migrate:dev": "node scripts/with-env.mjs dev dist/migrate.js",
+    "migrate:prod": "node scripts/with-env.mjs prod dist/migrate.js",
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc -p .",
+    "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/",
+    "test": "vitest run",
+    "bench": "tsx scripts/bench.ts",
+    "audit": "tsx src/audit.ts",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "dependencies": {
+    "@codeimplants/authkit": "2.1.0",
+    "@codeimplants/messaging-node": "1.0.1",
+    "@fastify/compress": "^9.4.3",
+    "@fastify/cookie": "^11.0.0",
+    "@fastify/cors": "11.4.3",
+    "@fastify/etag": "^6.2.2",
+    "@fastify/helmet": "^13.0.0",
+    "@fastify/multipart": "10.1.10",
+    "@fastify/rate-limit": "11.3.1",
+    "@fastify/websocket": "^11.0.0",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.10",
+    "fflate": "^0.8.4",
+    "nodemailer": "11.4.1",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/nodemailer": "*",
+    "@types/pg": "^8.0.0",
+    "@types/ws": "^8.0.0",
+    "drizzle-kit": "0.31.11",
+    "embedded-postgres": "18.7.0-beta.19",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "tsx": "4.23.16",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vite": "^8.4.6",
+    "vitest": "5.1.2"
+  }
+}
