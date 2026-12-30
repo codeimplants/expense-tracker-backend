@@ -62,5 +62,5 @@ if ! NODE_ENV=production APP_ENV=$ENV_NAME node dist/migrate.js --check; then
   else git reset --hard --quiet \"\$before\"; npm ci --no-audit --no-fund; npm run build; echo 'STOPPED: the database needs a migration. Nothing was restarted. Run again with --env $ENV_NAME --migrate once that is agreed.'; exit 1; fi
 fi
 APP_ENV='$ENV_NAME' PM2_NAME='$PM2_NAME' pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save >/dev/null
-for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; curl -fsS '$HEALTH_URL' && { echo; echo \"Live on $ENV_NAME: \$(git log -1 --oneline)\"; exit 0; }; done
+for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; curl -fsS '$HEALTH_URL' && { echo; echo \"Live on $ENV_NAME: \$(git log -1 --oneline)\"; set +e; exit 0; }; done
 echo 'ERROR: the API is not healthy.'; pm2 logs '$PM2_NAME' --lines 40 --nostream; exit 1"
