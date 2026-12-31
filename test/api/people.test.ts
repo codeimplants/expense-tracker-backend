@@ -41,6 +41,13 @@ describe('accounts', () => {
 });
 
 describe('friends and invites', () => {
+  it('keeps the member ids an offline app chose for a new friend', async () => {
+    const f = await ctx.signUp('Fay');
+    const [friendId, directGroupId, myMemberId, memberId] = [uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+    await f.put(`/v1/friends/${friendId}`, { name: 'Gus', email: null, phone: null, upiId: null, baseVersion: null, directGroupId, currency: 'INR', myMemberId, memberId });
+    const { members } = (await f.get(`/v1/groups/${directGroupId}`)).body;
+    expect(members.map((m: Json) => [m.id, m.name]).sort()).toEqual([[myMemberId, 'Fay'], [memberId, 'Gus']].sort());
+  });
   it('adds a friend by name, then lets them claim their place and nothing else', async () => {
     const [d, e] = [await ctx.signUp('Dan'), await ctx.signUp('Eva')];
     const friendId = uuidv7();

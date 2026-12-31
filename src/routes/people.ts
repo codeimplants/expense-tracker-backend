@@ -28,8 +28,8 @@ export async function peopleRoutes(app: FastifyInstance, { db, bus, mailer, conf
         await tx.insert(groups).values({ id: groupId, name: body.name, type: 'other', currency: body.currency ?? 'INR', color: '#4F46E5', hidden: true, createdBy: actor.id });
         const [made] = await tx.insert(friends).values({ id, ownerUserId: actor.id, ...details, directGroupId: groupId }).returning();
         await tx.insert(members).values([
-          { id: uuidv7(), groupId, userId: actor.id, name: actor.name, role: 'owner' as const },
-          { id: uuidv7(), groupId, friendId: id, ...details },
+          { id: body.myMemberId ?? uuidv7(), groupId, userId: actor.id, name: actor.name, role: 'owner' as const },
+          { id: body.memberId ?? uuidv7(), groupId, friendId: id, ...details },
         ]);
         await log(tx, { groupId, actor, action: 'created', entityType: 'friend', entityId: id, after: { name: body.name } });
         return { friend: made!, touched: [groupId] };
