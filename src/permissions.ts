@@ -1,8 +1,9 @@
 import type { Role } from '@app/contract';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Reader, Tx } from './db';
 import { groups, members } from './db/schema';
 import { ApiError, notFound } from './errors';
+import { changedAt } from './services/groups';
 
 const RANK: Record<Role, number> = { read: 0, write: 1, owner: 2 };
 
@@ -11,7 +12,7 @@ const RANK: Record<Role, number> = { read: 0, write: 1, owner: 2 };
  * `lock` makes writes to one group happen one at a time.
  */
 export async function groupAccess(tx: Reader, groupId: string, userId: string, need: Role) {
-  const [row] = await tx.select({ group: groups, member: members }).from(groups)
+  const [row] = await tx.select({ group: groups, member: members, changed: changedAt(sql`groups.id`) }).from(groups)
     .innerJoin(members, and(eq(members.groupId, groups.id), eq(members.userId, userId), eq(members.active, true)))
     .where(and(eq(groups.id, groupId), isNull(groups.deletedAt)));
   if (!row) throw notFound('That group');

@@ -5,6 +5,7 @@ import type { Google } from './services/google';
 import type { LiveBus } from './services/live-bus';
 import type { Mailer } from './services/mailer';
 import type { OtpSender } from './services/otp';
+import type { Push } from './services/push';
 import type { RateService } from './services/rates';
 import type { Storage } from './services/storage';
 
@@ -25,6 +26,7 @@ export interface Services {
   storage: Storage;
   rates: RateService;
   bus: LiveBus;
+  push: Push;
 }
 declare module 'fastify' {
   interface FastifyRequest {

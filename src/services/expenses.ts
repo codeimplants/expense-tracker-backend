@@ -88,7 +88,7 @@ const columns = (e: SaveExpense, counted: CountedExpense, isDue: boolean) => ({
   parts: plain(e.parts) ?? [], entryMode: e.entryMode, counted: isDue, countedCurrency: counted.currency, countedMinor: counted.amountMinor,
 });
 
-export async function saveExpense(tx: Tx, actor: Actor, input: SaveExpense, opts: { ruleId?: string } = {}): Promise<{ expense: Expense; repeated: boolean }> {
+export async function saveExpense(tx: Tx, actor: Actor, input: SaveExpense, opts: { ruleId?: string } = {}): Promise<{ expense: Expense; before: Expense | null; repeated: boolean }> {
   const { group } = await groupForWrite(tx, input.groupId, actor.id);
   const [row] = await tx.select({ groupId: expenses.groupId, version: expenses.version, createdBy: expenses.createdBy, updatedBy: expenses.updatedBy, deletedAt: expenses.deletedAt })
     .from(expenses).where(eq(expenses.id, input.id));
@@ -96,12 +96,12 @@ export async function saveExpense(tx: Tx, actor: Actor, input: SaveExpense, opts
 
   if (input.baseVersion === null) {
     if (row && (!before || row.createdBy !== actor.id)) throw idTaken();
-    if (before) return { expense: before, repeated: true };
+    if (before) return { expense: before, before, repeated: true };
   } else {
     if (!row || !before) throw notFound('That expense');
     if (row.version !== input.baseVersion) {
       const sameEditAgain = row.version === input.baseVersion + 1 && row.updatedBy === actor.id && !row.deletedAt && fingerprint(before) === fingerprint(input);
-      if (sameEditAgain) return { expense: before, repeated: true };
+      if (sameEditAgain) return { expense: before, before, repeated: true };
       throw stale(before);
     }
     if (row.deletedAt) throw new ApiError(409, 'deleted', 'This expense was deleted. Restore it before editing.', { current: before });
@@ -128,7 +128,7 @@ export async function saveExpense(tx: Tx, actor: Actor, input: SaveExpense, opts
   await applyDelta(tx, groupId, [{ before: before?.counted ? countedExpense(before, group.currency) : null, after: isDue ? counted : null }], before ? 0 : 1);
   const after = await loadExpense(tx, id);
   await log(tx, { groupId, actor, action: baseVersion === null ? 'created' : 'updated', entityType: 'expense', entityId: id, before, after });
-  return { expense: after, repeated: false };
+  return { expense: after, before, repeated: false };
 }
 
 /**
@@ -160,7 +160,7 @@ export async function addMany(tx: Tx, actor: Actor, groupId: string, batchId: st
 }
 
 /** Deleting and restoring share the same checks. Doing either twice changes nothing. */
-export async function setDeleted(tx: Tx, actor: Actor, id: string, deleted: boolean, baseVersion: number | null): Promise<Expense> {
+export async function setDeleted(tx: Tx, actor: Actor, id: string, deleted: boolean, baseVersion: number | null, onDone?: (before: Expense, after: Expense) => Promise<void>): Promise<Expense> {
   const [found] = await tx.select({ groupId: expenses.groupId }).from(expenses).where(eq(expenses.id, id));
   if (!found) throw notFound('That expense');
   const { group } = await groupForWrite(tx, found.groupId, actor.id);
@@ -175,6 +175,7 @@ export async function setDeleted(tx: Tx, actor: Actor, id: string, deleted: bool
   await applyDelta(tx, before.groupId, [deleted ? { before: before.counted ? money : null, after: null } : { before: null, after: isDue ? money : null }], deleted ? -1 : 1);
   const after = await loadExpense(tx, id);
   await log(tx, { groupId: before.groupId, actor, action: deleted ? 'deleted' : 'restored', entityType: 'expense', entityId: id, before, after });
+  await onDone?.(before, after);
   return after;
 }
 

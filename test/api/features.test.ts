@@ -1,5 +1,5 @@
 import { expenseFromImport, openImport, parseSplitwise, parseTable, readImport, toWire, uuidv7 } from '@app/contract';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -65,6 +65,20 @@ it('reads its own export back into another group, with the same balances', async
   expect(await balances(to)).toEqual(await balances(from));
 });
 
+it('marks a group and its lists with the last change, so an unchanged list is not asked for again', async () => {
+  const p = await ctx.signUp('Umika');
+  const g = await makeGroup(ctx, [p], ['Vik']);
+  const marks = async () => { const [o, l] = [(await p.get('/v1/overview')).body.groups[0].changedAt, (await p.get(`/v1/groups/${g.id}/expenses`)).body.changedAt]; expect(l).toBe(o); return o as string; };
+  const first = await marks();
+  expect(first).toMatch(/^\d{13}$/);
+  expect(await marks()).toBe(first);
+  const e = expenseBody(g.id, g.m.Umika!, [g.m.Vik!], 100n);
+  await p.put(`/v1/expenses/${e.id}`, e);
+  const second = await marks();
+  expect(Number(second)).toBeGreaterThan(Number(first));
+  await p.del(`/v1/expenses/${e.id}`);
+  expect(Number(await marks())).toBeGreaterThan(Number(second));
+});
 describe('looking after a group', () => {
   it('copies people and settings but no expenses', async () => {
     const [i, j] = [await ctx.signUp('Isla'), await ctx.signUp('Jack')];
@@ -180,7 +194,7 @@ describe('background work', () => {
     await v.put(`/v1/expenses/${e.id}`, e);
     await x.put(`/v1/groups/${g.id}/reminders`, { enabled: false });
     const at = (t: string) => sendReminders(ctx.services, new Date(t));
-    const mine = () => ctx.db.select().from(notifications).where(eq(notifications.groupId, g.id));
+    const mine = () => ctx.db.select().from(notifications).where(and(eq(notifications.groupId, g.id), eq(notifications.kind, 'reminder')));
     await at('2026-12-20T20:00:00Z'); // half past one at night in India
     expect(await mine()).toEqual([]);
     await Promise.all([at('2026-12-20T06:00:00Z'), at('2026-12-20T06:00:00Z')]);
@@ -239,6 +253,6 @@ it('answers an unchanged list with 304 and compresses long ones', async () => {
 it('has an index behind every foreign key that a delete has to check', async () => {
   const { rows } = await ctx.db.execute(sql`select c.conrelid::regclass::text as t, a.attname as col from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
     where c.contype = 'f' and not exists (select 1 from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])`);
-  // Members, groups and categories are only ever marked as deleted, so nothing looks these up.
-  expect(rows.map((r) => `${r.t}.${r.col}`).sort()).toEqual(['expense_item_members.member_id', 'expenses.category_id', 'friends.direct_group_id', 'group_balances.member_id', 'group_pairs.high_id', 'group_pairs.low_id']);
+  // Erasing an old group deletes its members and categories, and each of them is looked up in all of these.
+  expect(rows.map((r) => `${r.t}.${r.col}`)).toEqual([]);
 });

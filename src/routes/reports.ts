@@ -36,22 +36,21 @@ export async function reportRoutes(app: FastifyInstance, { db, config }: Service
   app.get('/v1/groups/:id/totals', async (req): Promise<Totals> => {
     const { id } = params(req, 'id');
     const { member } = await groupAccess(db, id, req.actor.id, 'read');
-    const { rows } = await db.execute<{ currency: string; month: string | null; category_id: string | null; weekday: number | null; is_month: number; is_category: number; is_weekday: number; group_minor: string; mine: string; paid: string; count: number }>(sql`
+    const [{ rows }, { rows: people }] = await Promise.all([db.execute<{ currency: string; month: string | null; category_id: string | null; weekday: number | null; is_month: number; is_category: number; is_weekday: number; group_minor: string; mine: string; paid: string; count: number }>(sql`
       with live as (
         select e.id, e.counted_currency as currency, to_char(e.occurred_on, 'YYYY-MM') as month, extract(isodow from e.occurred_on)::int as weekday, e.category_id, case e.kind when 'income' then -1 else 1 end as sign, e.counted_minor
         from expenses e where e.group_id = ${id} and e.deleted_at is null and e.counted and e.kind <> 'transfer')
       select l.currency, l.month, l.category_id, l.weekday, 1 - grouping(l.weekday) as is_weekday, 1 - grouping(l.month) as is_month, 1 - grouping(l.category_id) as is_category, count(*)::int as count,
         sum(l.sign * l.counted_minor)::text as group_minor, sum(l.sign * coalesce(s.counted_minor, 0))::text as mine, sum(l.sign * coalesce(p.counted_minor, 0))::text as paid
       from live l left join expense_shares s on s.expense_id = l.id and s.member_id = ${member.id} left join expense_payers p on p.expense_id = l.id and p.member_id = ${member.id}
-      group by grouping sets ((l.currency), (l.currency, l.month), (l.currency, l.category_id), (l.currency, l.weekday)) order by l.month, sum(l.sign * l.counted_minor) desc`);
-    const { rows: people } = await db.execute<{ currency: string; member_id: string; paid: string; share: string }>(sql`
+      group by grouping sets ((l.currency), (l.currency, l.month), (l.currency, l.category_id), (l.currency, l.weekday)) order by l.month, sum(l.sign * l.counted_minor) desc`), db.execute<{ currency: string; member_id: string; paid: string; share: string }>(sql`
       with live as (
         select e.id, e.counted_currency as currency, case e.kind when 'income' then -1 else 1 end as sign
         from expenses e where e.group_id = ${id} and e.deleted_at is null and e.counted and e.kind <> 'transfer'),
       lines as (
         select l.currency, p.member_id, l.sign * p.counted_minor as paid, 0 as share from live l join expense_payers p on p.expense_id = l.id
         union all select l.currency, s.member_id, 0, l.sign * s.counted_minor from live l join expense_shares s on s.expense_id = l.id)
-      select currency, member_id, sum(paid)::text as paid, sum(share)::text as share from lines group by currency, member_id order by sum(paid) desc, member_id`);
+      select currency, member_id, sum(paid)::text as paid, sum(share)::text as share from lines group by currency, member_id order by sum(paid) desc, member_id`)]);
     const line = (r: (typeof rows)[number]) => ({ groupMinor: BigInt(r.group_minor), mineMinor: BigInt(r.mine) });
     return rows.filter((r) => !r.is_month && !r.is_category && !r.is_weekday).sort((a, b) => b.count - a.count).map((t) => ({
       currency: t.currency, ...line(t), paidMinor: BigInt(t.paid), count: t.count,

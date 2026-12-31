@@ -10,6 +10,10 @@ interface Message {
   g?: string;
   /** Set when an account or its sessions changed, so every server forgets what it remembers about the user. */
   x?: true;
+  /** Only their own khata changed. */
+  k?: true;
+  /** New notifications wait to go to phones. */
+  p?: true;
 }
 const CHANNEL = 'app_live';
 
@@ -23,6 +27,7 @@ export class LiveBus {
   private closed = false;
   private wait = 500;
   onAccountChange: (userId: string) => void = () => {};
+  onNews: () => void = () => {};
   constructor(private db: Db, private url: string) {}
 
   async open(): Promise<void> {
@@ -68,7 +73,8 @@ export class LiveBus {
   }
 
   private deliver(m: Message): void {
-    const text = JSON.stringify(m.g ? { topic: 'group', groupId: m.g } : { topic: 'you' });
+    if (m.p) return this.onNews();
+    const text = JSON.stringify(m.g ? { topic: 'group', groupId: m.g } : { topic: m.k ? 'khata' : 'you' });
     for (const id of m.u) {
       if (m.x) this.onAccountChange(id);
       else for (const send of this.sockets.get(id) ?? []) send(text);
@@ -79,6 +85,9 @@ export class LiveBus {
   }
   user(userId: string): void {
     this.publish(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ u: [userId] } satisfies Message)})`);
+  }
+  khata(userId: string): void {
+    this.publish(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ u: [userId], k: true } satisfies Message)})`);
   }
   account(userId: string): void {
     this.publish(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ u: [userId], x: true } satisfies Message)})`);

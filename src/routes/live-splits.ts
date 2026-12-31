@@ -11,16 +11,22 @@ import { log } from '../services/activity';
 import { hashToken, newToken } from '../services/tokens';
 import { params } from './util';
 
-async function view(tx: Reader, row: typeof liveSplits.$inferSelect) {
-  const items = await tx.select().from(liveSplitItems).where(eq(liveSplitItems.liveSplitId, row.id)).orderBy(asc(liveSplitItems.position));
-  const guests = await tx.select({ id: liveSplitGuests.id, name: liveSplitGuests.name }).from(liveSplitGuests).where(eq(liveSplitGuests.liveSplitId, row.id)).orderBy(asc(liveSplitGuests.createdAt));
-  const claims = items.length ? await tx.select().from(liveSplitClaims).where(inArray(liveSplitClaims.itemId, items.map((i) => i.id))) : [];
-  const { tokenHash: _t, createdBy: _c, createdAt: _a, ...rest } = row;
-  return {
-    ...rest, guests,
-    items: items.map(({ id, name, kind, amountMinor }) => ({ id, name, kind, amountMinor, guestIds: claims.filter((c) => c.itemId === id).map((c) => c.guestId) })),
-  };
+type Bill = typeof liveSplits.$inferSelect;
+/** Bills with their items and guests: three queries, however many bills there are. */
+async function views(tx: Reader, rows: readonly Bill[]) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const [items, guests, claims] = await Promise.all([
+    tx.select().from(liveSplitItems).where(inArray(liveSplitItems.liveSplitId, ids)).orderBy(asc(liveSplitItems.position)),
+    tx.select().from(liveSplitGuests).where(inArray(liveSplitGuests.liveSplitId, ids)).orderBy(asc(liveSplitGuests.createdAt)),
+    tx.select({ itemId: liveSplitClaims.itemId, guestId: liveSplitClaims.guestId }).from(liveSplitClaims).innerJoin(liveSplitItems, eq(liveSplitItems.id, liveSplitClaims.itemId)).where(inArray(liveSplitItems.liveSplitId, ids)),
+  ]);
+  return rows.map(({ tokenHash: _t, createdBy: _c, createdAt: _a, ...rest }) => ({
+    ...rest, guests: guests.filter((g) => g.liveSplitId === rest.id).map(({ id, name }) => ({ id, name })),
+    items: items.filter((i) => i.liveSplitId === rest.id).map(({ id, name, kind, amountMinor }) => ({ id, name, kind, amountMinor, guestIds: claims.filter((c) => c.itemId === id).map((c) => c.guestId) })),
+  }));
 }
+const view = async (tx: Reader, row: Bill) => (await views(tx, [row]))[0]!;
 const isOver = (r: { status: string; expiresAt: Date }) => r.status !== 'open' || r.expiresAt <= new Date();
 
 export async function liveSplitRoutes(app: FastifyInstance, { db, bus, config }: Services) {
@@ -53,10 +59,7 @@ export async function liveSplitRoutes(app: FastifyInstance, { db, bus, config }:
   app.get('/v1/groups/:id/live-splits', async (req) => {
     const { id } = params(req, 'id');
     await groupAccess(db, id, req.actor.id, 'write');
-    const rows = await db.select().from(liveSplits).where(and(eq(liveSplits.groupId, id), eq(liveSplits.createdBy, req.actor.id), eq(liveSplits.status, 'open')));
-    const out = [];
-    for (const r of rows) out.push(await view(db, r));
-    return out;
+    return views(db, await db.select().from(liveSplits).where(and(eq(liveSplits.groupId, id), eq(liveSplits.createdBy, req.actor.id), eq(liveSplits.status, 'open'))));
   });
   /** Makes a new link and stops the old one. */
   app.post('/v1/live-splits/:id/link', async (req) => {

@@ -37,6 +37,16 @@ export const sessions = pgTable('sessions', {
   expiresAt: at('expires_at').notNull(),
 }, (t) => [index('sessions_user').on(t.userId), index('sessions_expiry').on(t.expiresAt)]);
 
+/** A phone that shows notifications. It belongs to one signed-in device, so signing out ends it. */
+export const pushTokens = pgTable('push_tokens', {
+  token: text('token').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sessionId: uuid('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
+  /** The language chosen on that phone. */
+  language: text('language').notNull().default('en'),
+  createdAt: at('created_at').notNull().defaultNow(),
+}, (t) => [index('push_tokens_user').on(t.userId), index('push_tokens_session').on(t.sessionId)]);
+
 /** A code sent to a phone. The messaging service makes and checks the code itself. */
 export const otpChallenges = pgTable('otp_challenges', {
   id: uuid('id').primaryKey(),
@@ -130,7 +140,7 @@ export const groupBalances = pgTable('group_balances', {
   currency: text('currency').notNull(),
   memberId: uuid('member_id').notNull().references(() => members.id),
   amountMinor: minor('amount_minor').notNull(),
-}, (t) => [primaryKey({ columns: [t.groupId, t.currency, t.memberId] })]);
+}, (t) => [primaryKey({ columns: [t.groupId, t.currency, t.memberId] }), index('group_balances_member').on(t.memberId)]);
 /** Who owes whom without simplifying. `low_id` sorts before `high_id`; above zero means low owes high. */
 export const groupPairs = pgTable('group_pairs', {
   groupId: uuid('group_id').notNull().references(() => groups.id),
@@ -138,7 +148,7 @@ export const groupPairs = pgTable('group_pairs', {
   lowId: uuid('low_id').notNull().references(() => members.id),
   highId: uuid('high_id').notNull().references(() => members.id),
   lowOwes: minor('low_owes').notNull(),
-}, (t) => [primaryKey({ columns: [t.groupId, t.currency, t.lowId, t.highId] })]);
+}, (t) => [primaryKey({ columns: [t.groupId, t.currency, t.lowId, t.highId] }), index('group_pairs_low').on(t.lowId), index('group_pairs_high').on(t.highId)]);
 
 export const categories = pgTable('categories', {
   id: uuid('id').primaryKey(),
@@ -184,6 +194,7 @@ export const expenses = pgTable('expenses', {
   index('expenses_group').on(t.groupId, t.id), // includes deleted ones, for converting a group and deleting an account
   index('expenses_upcoming').on(t.occurredOn).where(sql`not counted and deleted_at is null`),
   index('expenses_batch').on(t.batchId).where(sql`batch_id is not null`),
+  index('expenses_category').on(t.categoryId).where(sql`category_id is not null`),
   uniqueIndex('expenses_import_once').on(t.groupId, t.importKey).where(sql`import_key is not null and deleted_at is null`),
 ]);
 export const expensePayers = pgTable('expense_payers', {
@@ -212,7 +223,7 @@ export const expenseItemMembers = pgTable('expense_item_members', {
   itemId: uuid('item_id').notNull().references(() => expenseItems.id, { onDelete: 'cascade' }),
   memberId: uuid('member_id').notNull().references(() => members.id),
   weight: minor('weight').notNull(),
-}, (t) => [primaryKey({ columns: [t.itemId, t.memberId] })]);
+}, (t) => [primaryKey({ columns: [t.itemId, t.memberId] }), index('expense_item_members_member').on(t.memberId)]);
 
 export const comments = pgTable('comments', {
   id: uuid('id').primaryKey(),
@@ -258,8 +269,10 @@ export const notifications = pgTable('notifications', {
   entityType: text('entity_type'),
   entityId: uuid('entity_id'),
   readAt: at('read_at'),
+  /** When it was handed to the person's phones, or null while it waits. */
+  pushedAt: at('pushed_at'),
   createdAt: at('created_at').notNull().defaultNow(),
-}, (t) => [index('notifications_user').on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()), index('notifications_unread').on(t.userId).where(sql`read_at is null`)]);
+}, (t) => [index('notifications_user').on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()), index('notifications_unread').on(t.userId).where(sql`read_at is null`), index('notifications_to_push').on(t.createdAt).where(sql`pushed_at is null`)]);
 
 export const invites = pgTable('invites', {
   id: uuid('id').primaryKey(),
@@ -292,7 +305,7 @@ export const friends = pgTable('friends', {
   createdAt: at('created_at').notNull().defaultNow(),
   updatedAt: at('updated_at').notNull().defaultNow(),
   version: integer('version').notNull().default(1),
-}, (t) => [index('friends_owner').on(t.ownerUserId), index('friends_user').on(t.userId)]);
+}, (t) => [index('friends_owner').on(t.ownerUserId), index('friends_direct').on(t.directGroupId).where(sql`direct_group_id is not null`), index('friends_user').on(t.userId)]);
 export const groupNotes = pgTable('group_notes', {
   id: uuid('id').primaryKey(),
   groupId: uuid('group_id').notNull().references(() => groups.id),
@@ -304,6 +317,39 @@ export const groupNotes = pgTable('group_notes', {
   version: integer('version').notNull().default(1),
   deletedAt: at('deleted_at'),
 }, (t) => [index('group_notes_group').on(t.groupId)]);
+// ---- Khata: one person's own accounts with a maid, a landlord, a gym and so on --------------
+export const khatas = pgTable('khatas', {
+  id: uuid('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  kind: text('kind', { enum: ['maid', 'landlord', 'milk', 'shop', 'gym', 'office', 'other'] }).notNull(),
+  phone: text('phone'),
+  note: text('note'),
+  currency: text('currency').notNull(),
+  keepsBalance: boolean('keeps_balance').notNull(),
+  monthlyMinor: minor('monthly_minor'),
+  nextDueOn: date('next_due_on'),
+  dueDay: integer('due_day'), // the 31st stays the 31st after a short month
+  archivedAt: at('archived_at'),
+  createdAt: at('created_at').notNull().defaultNow(),
+  updatedAt: at('updated_at').notNull().defaultNow(),
+  version: integer('version').notNull().default(1),
+  deletedAt: at('deleted_at'),
+}, (t) => [index('khatas_user').on(t.userId), index('khatas_due').on(t.nextDueOn).where(sql`next_due_on is not null and archived_at is null and deleted_at is null`)]);
+export const khataEntries = pgTable('khata_entries', {
+  id: uuid('id').primaryKey(),
+  khataId: uuid('khata_id').notNull().references(() => khatas.id, { onDelete: 'cascade' }),
+  kind: text('kind', { enum: ['due', 'paid', 'received'] }).notNull(),
+  amountMinor: minor('amount_minor').notNull(),
+  occurredOn: date('occurred_on').notNull(),
+  note: text('note'),
+  counted: boolean('counted').notNull(),
+  autoOn: date('auto_on'), // the monthly date it was added for, so a month is never added twice, even after it was deleted
+  createdAt: at('created_at').notNull().defaultNow(),
+  updatedAt: at('updated_at').notNull().defaultNow(),
+  version: integer('version').notNull().default(1),
+  deletedAt: at('deleted_at'),
+}, (t) => [index('khata_entries_list').on(t.khataId, t.occurredOn), uniqueIndex('khata_entries_auto').on(t.khataId, t.autoOn).where(sql`auto_on is not null`)]);
 export const categoryMemory = pgTable('category_memory', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   phrase: text('phrase').notNull(),

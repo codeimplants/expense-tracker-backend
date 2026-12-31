@@ -113,8 +113,8 @@ describe('friends and invites', () => {
     await l.put(`/v1/expenses/${body.id}`, body);
     const id = uuidv7();
     for (let x = 0; x < 2; x++) expect((await l.put(`/v1/comments/${id}`, { expenseId: body.id, body: 'Was this right?' })).status).toBe(200);
-    expect((await m.get('/v1/notifications')).body.notifications).toHaveLength(1);
-    expect((await n.get('/v1/notifications')).body.notifications).toHaveLength(0);
+    expect((await m.get('/v1/notifications')).body.notifications.filter((x: Json) => x.kind !== 'expense')).toHaveLength(1);
+    expect((await n.get('/v1/notifications')).body.notifications.filter((x: Json) => x.kind !== 'expense')).toHaveLength(0);
     expect((await m.del(`/v1/comments/${id}`)).status).toBe(404);
     const r = await l.post('/v1/reminders', { groupId: g.id, memberId: g.m.Moe, message: 'Could you send this today?' });
     expect(r.body).toMatchObject({ emailed: true, inApp: true });

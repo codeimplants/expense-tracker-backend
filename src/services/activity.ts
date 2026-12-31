@@ -1,4 +1,5 @@
 import { uuidv7 } from '@app/contract';
+import { sql } from 'drizzle-orm';
 import type { Actor } from '../context';
 import type { Tx } from '../db';
 import { activityLog, notifications } from '../db/schema';
@@ -27,5 +28,8 @@ export async function notify(tx: Tx, userIds: Iterable<string>, n: {
   kind: string; title: string; body: string; groupId?: string; entityType?: string; entityId?: string;
 }): Promise<void> {
   const rows = [...new Set(userIds)].map((userId) => ({ id: uuidv7(), userId, ...n, createdAt: new Date() }));
-  if (rows.length) await tx.insert(notifications).values(rows);
+  if (!rows.length) return;
+  await tx.insert(notifications).values(rows);
+  // PostgreSQL passes this on only once the change is saved. See LiveBus.
+  await tx.execute(sql`select pg_notify('app_live', '{"u":[],"p":true}')`);
 }

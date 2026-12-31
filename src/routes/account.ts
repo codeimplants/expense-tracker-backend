@@ -1,3 +1,4 @@
+import { PUSH_LANGUAGES } from '../shared/contract/push-words';
 import { categoryPhrase, zId, zSaveProfile, type Profile } from '@app/contract';
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -17,12 +18,12 @@ export async function profileFor(db: Reader, userId: string): Promise<Profile> {
   if (!row) throw notFound('Your account');
   const { u, memory } = row;
   return {
-    userId: u.id, name: u.name, email: u.email, phone: u.phone, hasPassword: u.passwordHash !== null, createdAt: u.createdAt.toISOString(),
+    userId: u.id, name: u.name, email: u.email, phone: u.phone, hasPassword: u.passwordHash !== null, hasGoogle: u.googleId !== null, createdAt: u.createdAt.toISOString(),
     defaultCurrency: u.defaultCurrency, locale: u.locale, timezone: u.timezone, upiId: u.upiId, categoryMemory: memory,
   };
 }
 
-export async function accountRoutes(app: FastifyInstance, { db, bus, auth }: Services) {
+export async function accountRoutes(app: FastifyInstance, { db, bus, auth, push }: Services) {
   app.get('/v1/me', (req) => profileFor(db, req.actor.id));
 
   app.put('/v1/me', async (req) => {
@@ -85,9 +86,18 @@ export async function accountRoutes(app: FastifyInstance, { db, bus, auth }: Ser
         .orderBy(desc(notifications.createdAt), desc(notifications.id)).limit(q.limit + 1),
       db.select({ n: count() }).from(notifications).where(and(mine, isNull(notifications.readAt))),
     ]);
-    const page = list.slice(0, q.limit).map(({ userId: _u, ...n }) => n);
+    const page = list.slice(0, q.limit).map(({ userId: _u, pushedAt: _p, ...n }) => n);
     const last = page.at(-1);
     return { notifications: page, unread: unread!.n, next: list.length > q.limit && last ? cursor(last.createdAt, last.id) : null };
+  });
+  app.put('/v1/me/push', async (req) => {
+    const body = z.object({ token: z.string().min(20).max(4096), language: z.enum(PUSH_LANGUAGES).default('en') }).parse(req.body);
+    await push.register({ userId: req.actor.id, sessionId: req.actor.sessionId, ...body });
+    return { ok: true };
+  });
+  app.delete('/v1/me/push', async (req) => {
+    await push.unregister(req.actor.sessionId);
+    return { ok: true };
   });
   app.post('/v1/notifications/read', async (req) => {
     const { id } = z.object({ id: zId.nullable() }).parse(req.body);

@@ -207,16 +207,16 @@ export function createAuth({ config, db, mailer, otp, onChange }: { config: Conf
       await db.update(users).set({ phone, updatedAt: new Date() }).where(eq(users.id, actor.id))
         .catch((e: unknown) => { throw isTaken(e) ? new ApiError(409, 'phone_taken', 'That number is used by another account.') : e; });
     },
-    /** Deleting an account needs its password, or a code sent to its phone when it has no password. */
+    /** Deleting an account needs a code sent to its phone, or its password. An account with only Google has neither, and needs no more than being signed in. */
     async confirmDelete(actor: Actor, p: { password?: string | undefined; challengeId?: string | undefined; code?: string | undefined }): Promise<void> {
       const [u] = await db.select().from(users).where(eq(users.id, actor.id));
-      if (u!.passwordHash) {
+      if (u!.phone && otp && p.challengeId && p.code) {
+        const phone = await checkCode(p.challengeId, p.code, 'delete', actor.id);
+        if (phone !== u!.phone) throw new ApiError(422, 'bad_code', CODE_TEXT.not_found);
+      } else if (u!.passwordHash) {
         await limitTries(db, `pw:${actor.id}`, times(10), 900);
         if (!(await checkPassword(p.password ?? '', u!.passwordHash))) throw new ApiError(422, 'bad_password', 'That password is not right.');
-      } else if (u!.phone && otp) {
-        if (!p.challengeId || !p.code) throw invalid('Enter the code sent to your phone.');
-        await checkCode(p.challengeId, p.code, 'delete', actor.id);
-      }
+      } else if (u!.phone && otp) throw invalid('Enter the code sent to your phone.');
     },
 
     // ---- Short-lived passes ----

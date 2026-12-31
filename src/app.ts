@@ -21,6 +21,7 @@ import { fileRoutes } from './routes/files';
 import { groupRoutes } from './routes/groups';
 import { inviteRoutes } from './routes/invites';
 import { joiningRoutes } from './routes/joining';
+import { khataRoutes } from './routes/khata';
 import { liveSplitRoutes, publicLiveSplitRoutes } from './routes/live-splits';
 import { peopleRoutes } from './routes/people';
 import { publicPageRoutes } from './routes/public-page';
@@ -94,7 +95,7 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
   app.get('/v1/config', async (_req, reply) => {
     reply.header('cache-control', 'public, max-age=300');
     return {
-      google: s.google !== null, email: s.mailer.configured, phone: s.otp !== null, rates: s.rates.enabled, webUrl: config.webUrl,
+      google: s.google !== null, email: s.mailer.configured, phone: s.otp !== null, push: s.push.enabled, rates: s.rates.enabled, webUrl: config.webUrl,
       platform: { nexusUrl: config.nexus?.url ?? null, nexusKey: config.nexus?.appKey ?? null, support: config.support },
     };
   });
@@ -130,7 +131,7 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
       if (!token) throw signedOut();
       req.actor = await s.auth.authenticate(token);
     });
-    for (const routes of [accountRoutes, accountSecurityRoutes, groupRoutes, expenseRoutes, inviteRoutes, joiningRoutes, peopleRoutes, fileRoutes, recurringRoutes, liveSplitRoutes, reportRoutes]) await routes(priv, s);
+    for (const routes of [accountRoutes, accountSecurityRoutes, groupRoutes, expenseRoutes, inviteRoutes, joiningRoutes, peopleRoutes, fileRoutes, recurringRoutes, khataRoutes, liveSplitRoutes, reportRoutes]) await routes(priv, s);
   });
   return app;
 }

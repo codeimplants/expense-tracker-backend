@@ -5,6 +5,7 @@ import type { Db, Tx } from '../db';
 import { groups, members, recurringRules, recurringRuns } from '../db/schema';
 import { ApiError } from '../errors';
 import { log, notify } from './activity';
+import { tellExpense } from './expense-news';
 import { saveExpense } from './expenses';
 import type { RateService } from './rates';
 
@@ -53,7 +54,9 @@ export async function runDueRules(db: Db, rates: RateService, now = new Date(), 
             const claimed = await inner.insert(recurringRuns).values({ ruleId: rule.id, occursOn: nextOn, expenseId: input.id }).onConflictDoNothing().returning();
             if (!claimed.length) return 0;
             const fields = daily ? { ...input, rate: daily.rate, rateDate: daily.date, rateSource: daily.source } : input;
-            await saveExpense(inner, { id: by.userId!, name: `${by.name} (repeating)`, sessionId: '' }, fields, { ruleId: rule.id });
+            const actor = { id: by.userId!, name: `${by.name} (repeating)`, sessionId: '' };
+            const { expense } = await saveExpense(inner, actor, fields, { ruleId: rule.id });
+            await tellExpense(inner, actor, null, expense, { repeating: true });
             return 1;
           });
           await tx.update(recurringRules).set({ nextOn: nextOccurrence(scheduleOf(rule), nextOn), createdCount: rule.createdCount + made }).where(eq(recurringRules.id, id));

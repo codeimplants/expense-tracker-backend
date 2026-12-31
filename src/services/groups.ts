@@ -1,6 +1,6 @@
 import type { Group, GroupCategory, Member } from '@app/contract';
 import { compareIds, debtsFrom } from '@app/money';
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import { jsonList, type Reader } from '../db';
 import { expenses, groups, members } from '../db/schema';
 import { notFound } from '../errors';
@@ -12,6 +12,8 @@ export function memberRecord(m: typeof members.$inferSelect): Member {
   return rest;
 }
 
+/** The newest line of a group's history, found through its index. As text, so it only ever has to be compared. */
+export const changedAt = (groupId: SQL) => sql<string | null>`(select (extract(epoch from a.created_at) * 1000)::bigint::text from activity_log a where a.group_id = ${groupId} order by a.created_at desc nulls first limit 1)`;
 const PEOPLE = `'id', m.id, 'groupId', m.group_id, 'userId', m.user_id, 'friendId', m.friend_id, 'name', m.name, 'email', m.email, 'phone', m.phone,
   'upiId', coalesce(u.upi_id, m.upi_id), 'defaultWeight', m.default_weight, 'role', m.role, 'active', m.active, 'remindersEnabled', m.reminders_enabled, 'version', m.version`;
 
@@ -22,7 +24,7 @@ const PEOPLE = `'id', m.id, 'groupId', m.group_id, 'userId', m.user_id, 'friendI
 export async function groupsFor(tx: Reader, userId: string, only?: string | string[]): Promise<Group[]> {
   if (Array.isArray(only) && !only.length) return [];
   const rows = await tx.select({
-    group: groups, myMemberId: members.id, myRole: members.role, myArchivedAt: members.archivedAt,
+    group: groups, myMemberId: members.id, myRole: members.role, myArchivedAt: members.archivedAt, changedAt: changedAt(sql`groups.id`),
     joinRequests: sql<number>`case when ${members.role} = 'owner' then (select count(*)::int from join_requests j where j.group_id = groups.id and j.declined_at is null) else 0 end`,
     members: jsonList<Member>(PEOPLE, 'members m left join users u on u.id = m.user_id where m.group_id = groups.id', 'm.created_at, m.id'),
     balances: jsonList<{ memberId: string; currency: string; amountMinor: string }>(

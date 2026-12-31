@@ -10,6 +10,7 @@ import { ApiError, idTaken, invalid, notFound, stale } from '../errors';
 import { groupAccess, groupForWrite } from '../permissions';
 import { log, notify } from '../services/activity';
 import { addMany, involves, loadExpense, loadExpenses, recount, saveExpense, setDeleted, undoBatch } from '../services/expenses';
+import { tellExpense } from '../services/expense-news';
 import { groupFor } from '../services/groups';
 import { cursor, params, zExpenseCursor, zExplainCursor, zLimit, zVersionQuery } from './util';
 import { currentTotal } from '../services/totals';
@@ -34,8 +35,9 @@ export async function expenseRoutes(app: FastifyInstance, { db, bus }: Services)
   app.get('/v1/groups/:id/expenses', async (req) => {
     const { id } = params(req, 'id');
     const q = z.object({ before: zExpenseCursor.optional(), limit: zLimit.default(LIMITS.page), kind: z.enum(EXPENSE_KINDS).optional(), memberId: zId.optional() }).parse(req.query);
-    await groupAccess(db, id, req.actor.id, 'read');
-    return page(and(eq(expenses.groupId, id), q.kind ? eq(expenses.kind, q.kind) : undefined, q.memberId ? involves([q.memberId]) : undefined), q.before, q.limit);
+    const { changed } = await groupAccess(db, id, req.actor.id, 'read');
+    const found = await page(and(eq(expenses.groupId, id), q.kind ? eq(expenses.kind, q.kind) : undefined, q.memberId ? involves([q.memberId]) : undefined), q.before, q.limit);
+    return { ...found, changedAt: changed };
   });
   app.get('/v1/expenses/:id', async (req) => {
     const { id } = params(req, 'id');
@@ -46,7 +48,11 @@ export async function expenseRoutes(app: FastifyInstance, { db, bus }: Services)
     const { id } = params(req, 'id');
     const body = zSaveExpense.parse(req.body);
     if (body.id !== id) throw invalid('The IDs do not match.');
-    const { expense, repeated } = await db.transaction((tx) => saveExpense(tx, req.actor, body));
+    const { expense, repeated } = await db.transaction(async (tx) => {
+      const done = await saveExpense(tx, req.actor, body);
+      if (!done.repeated) await tellExpense(tx, req.actor, done.before, done.expense);
+      return done;
+    });
     if (!repeated) bus.group(expense.groupId);
     return expense;
   });
@@ -54,14 +60,14 @@ export async function expenseRoutes(app: FastifyInstance, { db, bus }: Services)
     const { id } = params(req, 'id');
     const { version } = zVersionQuery.parse(req.query);
     await expenseAccess(db, id, req.actor.id);
-    const e = await db.transaction((tx) => setDeleted(tx, req.actor, id, true, version));
+    const e = await db.transaction((tx) => setDeleted(tx, req.actor, id, true, version, (before, after) => tellExpense(tx, req.actor, before, after)));
     bus.group(e.groupId);
     return e;
   });
   app.post('/v1/expenses/:id/restore', async (req) => {
     const { id } = params(req, 'id');
     await expenseAccess(db, id, req.actor.id);
-    const e = await db.transaction((tx) => setDeleted(tx, req.actor, id, false, null));
+    const e = await db.transaction((tx) => setDeleted(tx, req.actor, id, false, null, (_before, after) => tellExpense(tx, req.actor, null, after)));
     bus.group(e.groupId);
     return e;
   });
@@ -73,7 +79,11 @@ export async function expenseRoutes(app: FastifyInstance, { db, bus }: Services)
     list.sort((a, b) => (a.groupId < b.groupId ? -1 : 1)); // always lock groups in the same order
     const saved = await db.transaction(async (tx) => {
       const out = [];
-      for (const t of list) out.push((await saveExpense(tx, req.actor, t)).expense);
+      for (const t of list) {
+        const done = await saveExpense(tx, req.actor, t);
+        if (!done.repeated) await tellExpense(tx, req.actor, done.before, done.expense);
+        out.push(done.expense);
+      }
       return out;
     });
     new Set(saved.map((e) => e.groupId)).forEach((id) => bus.group(id));

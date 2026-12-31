@@ -47,7 +47,12 @@ describe('phone and code', () => {
     expect((await c.put('/v1/me/password', { current: null, email: a.email, password: 'correct horse' })).body.error.code).toBe('email_taken');
     expect((await c.put('/v1/me/password', { current: null, email: 'Cara@Example.com', password: 'correct horse' })).body).toMatchObject({ email: 'cara@example.com', hasPassword: true });
     expect((await post('sign-in', { email: 'cara@example.com', password: 'correct horse' })).statusCode).toBe(200);
-    expect((await c.del('/v1/me/phone')).body.phone).toBeNull();
+    expect((await c.del('/v1/me/phone')).status).toBe(422); // the app has no password sign-in any more
+    // The code to the phone is enough to delete the account, also when it once got a password.
+    expect((await c.post('/v1/me/delete', { password: 'wrong' })).status).toBe(422);
+    const gone = (await c.post('/v1/me/delete/send')).body;
+    expect((await c.post('/v1/me/delete', { challengeId: gone.challengeId, code: '000000' })).status).toBe(422);
+    expect((await c.post('/v1/me/delete', { challengeId: gone.challengeId, code: '123456' })).status).toBe(200);
   });
   it('deletes a phone account with a code', async () => {
     const d = ctx.as((await phoneIn('+14155550102')).json().accessToken);
@@ -123,7 +128,14 @@ describe('Google', () => {
     expect([url.origin + url.pathname, url.searchParams.get('path')]).toEqual(['http://localhost:8083/signed-in', '/join/abc']);
     const s = await post('google/finish', { code: url.searchParams.get('code')! });
     expect([s.statusCode, s.json().isNew]).toEqual([200, true]);
-    expect((await ctx.as(s.json().accessToken).get('/v1/me')).body).toMatchObject({ name: 'Gina', email: 'gina@example.com' });
+    const gina = ctx.as(s.json().accessToken);
+    expect((await gina.get('/v1/me')).body).toMatchObject({ name: 'Gina', email: 'gina@example.com', hasGoogle: true, hasPassword: false });
+    // With Google as the other way in, a phone number can come and go.
+    const { challengeId } = (await gina.post('/v1/me/phone/send', { phone: '+14155550177' })).body;
+    expect((await gina.post('/v1/me/phone/verify', { challengeId, code: '123456' })).body.phone).toBe('+14155550177');
+    expect((await gina.del('/v1/me/phone')).body.phone).toBeNull();
+    // Neither a password nor a phone to prove it with.
+    expect((await gina.post('/v1/me/delete', {})).status).toBe(200);
   });
   it('refuses a link made by someone else', async () => expect((await go('another-browser')).searchParams.get('error')).toBe('1'));
   it('gives an address back to its owner when a stranger signed up with it first', async () => {

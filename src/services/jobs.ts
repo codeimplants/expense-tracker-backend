@@ -1,11 +1,12 @@
-import { APP_NAME, todayIn, uuidv7 } from '@app/contract';
+import { APP_NAME, LIMITS, todayIn, uuidv7 } from '@app/contract';
 import { formatMoney } from '@app/money';
 import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import type { Services } from '../context';
-import { attachments, expenses, groups, liveSplits, notifications, otpChallenges, emailTokens, sessions } from '../db/schema';
+import { attachments, expenses, groups, khatas, liveSplits, notifications, otpChallenges, emailTokens, sessions } from '../db/schema';
 import { eraseGroups } from './erase';
 import { countDue } from './expenses';
+import { addKhataDues } from './khata';
 import { pruneTries } from './limits';
 import { runDueRules } from './recurring';
 import { findWrongTotals } from './totals';
@@ -45,7 +46,7 @@ export async function countArrived({ db }: Pick<Services, 'db'>, now = new Date(
  * Once a week, reminds people who owe money and lets them know in the app and, when it is set up, by email.
  * It waits until a debt is three days old, sends in the daytime where the group is, and each member can turn it off.
  */
-export async function sendReminders({ db, mailer, bus, config }: Services, now = new Date()): Promise<number> {
+export async function sendReminders({ db, mailer, bus, config }: Pick<Services, 'db' | 'mailer' | 'bus' | 'config'>, now = new Date()): Promise<number> {
   const at = now.toISOString();
   const { rows } = await db.execute<{ member_id: string; group_id: string; group_name: string; user_id: string; name: string; email: string | null; owed: { currency: string; amount: string }[] }>(sql`
     with due as (
@@ -91,6 +92,7 @@ export async function tidy({ db, storage }: Pick<Services, 'db' | 'storage'>, no
   await db.delete(emailTokens).where(lt(emailTokens.expiresAt, now));
   await db.delete(liveSplits).where(lt(liveSplits.expiresAt, ago(30)));
   await db.delete(notifications).where(lt(notifications.createdAt, ago(180)));
+  await db.delete(khatas).where(lt(khatas.deletedAt, ago(LIMITS.khataRestoreDays)));
   await pruneTries(db);
 }
 
@@ -104,7 +106,9 @@ export function startJobs(s: Services, pool: pg.Pool): () => void {
     await safely('Background work', () => alone(pool, 'jobs', async () => {
       await safely('Repeating expenses', async () => { for (const g of await runDueRules(s.db, s.rates)) s.bus.group(g); });
       await safely('Counting due expenses', async () => { for (const g of await countArrived(s)) s.bus.group(g); });
+      await safely('Monthly khata amounts', async () => { for (const u of await addKhataDues(s.db)) { s.bus.khata(u); s.bus.user(u); } });
       await safely('Reminders', () => sendReminders(s));
+      await s.push.deliver();
       if (Date.now() - nightly < 24 * 3600_000) return;
       nightly = Date.now();
       await safely('Tidying', () => tidy(s));

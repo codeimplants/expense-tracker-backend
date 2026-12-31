@@ -29,6 +29,27 @@
       "when": 1798697743294,
       "tag": "0003_personal_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798700953979,
+      "tag": "0004_faster_lookups",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798710812290,
+      "tag": "0005_push_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798713827681,
+      "tag": "0006_khata",
+      "breakpoints": true
     }
   ]
 }

@@ -28,7 +28,7 @@ export interface Person {
 }
 
 /** One fresh database and one app for each test file. */
-export function setup(name: string, own: Partial<Services> = {}, config: Partial<Config> = {}) {
+export function setup(name: string, own: Parameters<typeof createServices>[2] = {}, config: Partial<Config> = {}) {
   const ctx = {} as { app: Awaited<ReturnType<typeof buildApp>>; db: Db; pool: pg.Pool; services: Services; mail: { to: string; subject: string; text: string }[]; signUp(name: string): Promise<Person>; as(token: string): Omit<Person, 'id' | 'name' | 'email' | 'token'> };
   let close = async () => {};
   beforeAll(async () => {
@@ -44,7 +44,7 @@ export function setup(name: string, own: Partial<Services> = {}, config: Partial
     ctx.mail = [];
     ctx.services = createServices({
       appEnv: 'dev', port: 0, dbPool: 10, messaging: null, nexus: null, support: { whatsapp: null, email: null, phone: null }, adminToken: null, jobs: false, apiUrl: 'http://localhost:4003', webUrl: 'http://localhost:8083', extraOrigins: [], databaseUrl: `${SERVER}/${database}`, secret: 'test-secret-test-secret-test-secret-1',
-      uploadDir: mkdtempSync(path.join(tmpdir(), 'expense-api-')), smtpUrl: null, mailFrom: 'x@localhost', imageKit: null, google: null, ratesUrl: null,
+      uploadDir: mkdtempSync(path.join(tmpdir(), 'expense-api-')), smtpUrl: null, mailFrom: 'x@localhost', imageKit: null, google: null, firebase: null, ratesUrl: null,
       rateLimitScale: 100, production: false, logger: false, ...config,
     }, ctx.db, { mailer: { configured: true, send: async (m) => { ctx.mail.push(m); } }, ...own });
     await ctx.services.bus.open();

@@ -57,7 +57,7 @@ it('keeps a deleted group for 90 days, then erases it with everything in it and 
   const gone = await fullGroup(p);
   const grown = await rows();
   // The test means nothing for a table that got no rows.
-  expect(Object.keys(grown).filter((t) => grown[t] === before[t]).sort()).toEqual(['attempts', 'deleted_users', 'email_tokens', 'exchange_rates', 'friends', 'live_split_claims', 'live_split_guests', 'otp_challenges', 'sessions', 'users']);
+  expect(Object.keys(grown).filter((t) => grown[t] === before[t]).sort()).toEqual(['attempts', 'deleted_users', 'email_tokens', 'exchange_rates', 'friends', 'khata_entries', 'khatas', 'live_split_claims', 'live_split_guests', 'otp_challenges', 'push_tokens', 'sessions', 'users']);
 
   await p.del(`/v1/groups/${gone.id}`);
   await deletedSince(gone.id, 89);

@@ -148,7 +148,8 @@ export async function accountSecurityRoutes(app: FastifyInstance, s: Services) {
   });
   app.delete('/v1/me/phone', limited, async (req) => {
     const me = await profileFor(db, req.actor.id);
-    if (!me.hasPassword) throw invalid('Add an email and password first, or you could not sign in again.');
+    // The app no longer asks for passwords, so one of those does not count as a way in.
+    if (!me.hasGoogle) throw invalid('This number is how you sign in. You can change it, but not remove it.');
     await db.update(users).set({ phone: null }).where(eq(users.id, req.actor.id));
     return { ...me, phone: null };
   });

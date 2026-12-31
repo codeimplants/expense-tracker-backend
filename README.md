@@ -56,6 +56,7 @@ A deleted group can be brought back for 90 days (`LIMITS.restoreDays`). A daily 
 | `SMTP_URL` | Password reset links are printed in the console in development, and are not sent in production. |
 | `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT` | Receipt photos are kept in `UPLOAD_DIR` on this server. Ones already there stay readable after ImageKit is set up. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No Google button. |
+| `FIREBASE_SERVICE_ACCOUNT` | Notifications stay inside the app and do not reach phones. |
 
 ## Production
 
