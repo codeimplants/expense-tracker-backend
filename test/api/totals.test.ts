@@ -175,9 +175,10 @@ it('adds up one person’s own spending over all groups, and who paid in each', 
   await put(s, expenseBody(other.id, other.m.Sol!, [other.m.Sol!], 9900n, { occurredOn: day }));
   const { body } = await r.get('/v1/me/spending');
   expect(body).toHaveLength(1);
-  expect(body[0].days).toEqual([{ day, mineMinor: '700', paidMinor: '800', count: 3 }]);
-  expect(body[0].categories.reduce((n: number, c: Json) => n + Number(c.mineMinor), 0)).toBe(700);
-  expect(body[0].groups).toEqual([{ month: day.slice(0, 7), groupId: g.id, mineMinor: '500' }, { month: day.slice(0, 7), groupId: h.id, mineMinor: '200' }]);
+  // Imported expenses can be years old, so everything is there.
+  expect(body[0].days).toEqual([{ day: '2020-01-05', mineMinor: '5000', paidMinor: '5000', count: 1 }, { day, mineMinor: '700', paidMinor: '800', count: 3 }]);
+  expect(body[0].categories.reduce((n: number, c: Json) => n + Number(c.mineMinor), 0)).toBe(5700);
+  expect(body[0].groups).toEqual([{ month: '2020-01', groupId: g.id, mineMinor: '5000' }, { month: day.slice(0, 7), groupId: g.id, mineMinor: '500' }, { month: day.slice(0, 7), groupId: h.id, mineMinor: '200' }]);
   const [t] = (await r.get(`/v1/groups/${h.id}/totals`)).body;
   expect(t.members).toEqual([{ memberId: h.m.Uma, paidMinor: '600', shareMinor: '200' }, { memberId: h.m.Rae, paidMinor: '-200', shareMinor: '200' }]);
   expect(t.weekdays).toEqual([{ weekday: new Date(day).getUTCDay() || 7, groupMinor: '400', mineMinor: '200' }]);

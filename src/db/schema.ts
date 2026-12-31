@@ -88,7 +88,7 @@ export const groups = pgTable('groups', {
   joinCode: text('join_code').unique(), // the group's ID, for asking to join
   expenseCount: integer('expense_count').notNull().default(0),
   lastExpenseOn: date('last_expense_on'),
-  archivedAt: at('archived_at'),
+  archivedAt: at('archived_at'), // not used any more: each member archives a group for themselves. Kept so the version before can still run
   createdBy: uuid('created_by'),
   createdAt: at('created_at').notNull().defaultNow(),
   updatedAt: at('updated_at').notNull().defaultNow(),
@@ -110,6 +110,7 @@ export const members = pgTable('members', {
   active: boolean('active').notNull().default(true),
   remindersEnabled: boolean('reminders_enabled').notNull().default(true),
   remindedOn: date('reminded_on'), // the last automatic reminder
+  archivedAt: at('archived_at'), // this person put the group in their archive. Nobody else sees that
   createdAt: at('created_at').notNull().defaultNow(),
   updatedAt: at('updated_at').notNull().defaultNow(),
   version: integer('version').notNull().default(1),

@@ -62,7 +62,7 @@ export async function reportRoutes(app: FastifyInstance, { db, config }: Service
     }));
   });
 
-  /** What the person asking spent themselves, in all their groups: this month and the twelve before it. */
+  /** What the person asking spent themselves, in all their groups, ever. Imported expenses can be years old. */
   app.get('/v1/me/spending', async (req): Promise<Spending> => {
     const { rows } = await db.execute<{ currency: string; day: string | null; month: string | null; category_id: string | null; group_id: string | null; cut: 'day' | 'category' | 'group'; mine: string; paid: string; count: number }>(sql`
       with me as (
@@ -75,7 +75,7 @@ export async function reportRoutes(app: FastifyInstance, { db, config }: Service
         select e.counted_currency as currency, e.occurred_on as day, to_char(e.occurred_on, 'YYYY-MM') as month, e.category_id, e.group_id,
           case e.kind when 'income' then -per.mine else per.mine end as mine, case e.kind when 'income' then -per.paid else per.paid end as paid
         from per join expenses e on e.id = per.expense_id
-        where e.deleted_at is null and e.counted and e.kind <> 'transfer' and e.occurred_on >= date_trunc('month', now()) - interval '12 months')
+        where e.deleted_at is null and e.counted and e.kind <> 'transfer')
       select currency, day::text as day, month, category_id, group_id, case when grouping(day) = 0 then 'day' when grouping(group_id) = 0 then 'group' else 'category' end as cut,
         sum(mine)::text as mine, sum(paid)::text as paid, count(*)::int as count
       from live group by grouping sets ((currency, day), (currency, month, category_id), (currency, month, group_id)) order by day, month, sum(mine) desc`);

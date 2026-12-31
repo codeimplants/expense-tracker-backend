@@ -1,4 +1,4 @@
-import { expenseFromImport, parseSplitwise, toWire, uuidv7 } from '@app/contract';
+import { expenseFromImport, openImport, parseSplitwise, parseTable, readImport, toWire, uuidv7 } from '@app/contract';
 import { eq, sql } from 'drizzle-orm';
 import { unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
@@ -41,6 +41,28 @@ describe('saving many at once', () => {
     expect(Object.fromEntries(group.balances.map((x: Json) => [x.memberId, x.amountMinor]))).toEqual({ [g.m.Fred!]: '2500', [g.m.Gail!]: '500', [g.m.Hank!]: '-3000' });
     expect([group.expenseCount, (await f.get(`/v1/groups/${g.id}/expenses?kind=transfer`)).body.expenses.length]).toEqual([3, 1]);
   });
+});
+
+it('reads its own export back into another group, with the same balances', async () => {
+  const p = await ctx.signUp('Pia');
+  const from = await makeGroup(ctx, [p], ['Quin', 'Rob']);
+  const [P, Q, R] = [from.m.Pia!, from.m.Quin!, from.m.Rob!];
+  const list = [
+    expenseBody(from.id, P, [P, Q, R], 10001n, { description: 'Dinner, late', occurredOn: '2022-04-20' }), expenseBody(from.id, Q, [P, R], 5000n, { description: 'Taxi; airport', occurredOn: '2022-04-21' }),
+    expenseBody(from.id, P, [P, Q, R], 900n, { kind: 'income', description: 'Refund', occurredOn: '2022-04-22' }), expenseBody(from.id, R, [P], 2000n, { kind: 'transfer', description: 'Payment', splitType: 'exact', inputs: [2000n], occurredOn: '2022-04-23' }),
+    { ...expenseBody(from.id, P, [Q, R], 3000n, { occurredOn: '2022-04-24' }), payers: [{ memberId: P, amountMinor: '1000' }, { memberId: Q, amountMinor: '2000' }] },
+  ];
+  for (const e of list) expect((await p.put(`/v1/expenses/${e.id}`, e)).status).toBe(200);
+  const file = (await p.get(`/v1/groups/${from.id}/export`)).body.data as string;
+  const opened = openImport([parseTable(file)], 'INR');
+  if (!('guess' in opened)) throw new Error('Taken for a Splitwise file');
+  const data = readImport(opened.guess, { currency: 'INR', me: 'Pia', members: ['Pia'] });
+  expect([data.rejected, data.rows.map((r) => r.how?.kind).sort()]).toEqual([[], ['expense', 'expense', 'expense', 'income', 'transfer']]);
+  const to = await makeGroup(ctx, [p], ['Quin', 'Rob']);
+  const batchId = uuidv7();
+  expect((await p.post(`/v1/groups/${to.id}/import`, { batchId, expenses: data.rows.map((r) => toWire(expenseFromImport(r, to.id, batchId, data.people.map((n) => to.m[n]!), null))) })).body).toEqual({ added: 5, skipped: 0 });
+  const balances = async (g: typeof to) => Object.fromEntries((await p.get(`/v1/groups/${g.id}`)).body.balances.map((b: Json) => [Object.keys(g.m).find((n) => g.m[n] === b.memberId), b.amountMinor]));
+  expect(await balances(to)).toEqual(await balances(from));
 });
 
 describe('looking after a group', () => {

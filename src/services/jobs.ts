@@ -50,7 +50,7 @@ export async function sendReminders({ db, mailer, bus, config }: Services, now =
   const { rows } = await db.execute<{ member_id: string; group_id: string; group_name: string; user_id: string; name: string; email: string | null; owed: { currency: string; amount: string }[] }>(sql`
     with due as (
       select m.id from members m join groups g on g.id = m.group_id
-      where m.active and m.reminders_enabled and m.user_id is not null and g.deleted_at is null and g.archived_at is null and not g.hidden
+      where m.active and m.reminders_enabled and m.user_id is not null and g.deleted_at is null and m.archived_at is null and not g.hidden
         and (m.reminded_on is null or m.reminded_on <= (${at}::timestamptz at time zone g.timezone)::date - 7)
         and extract(hour from ${at}::timestamptz at time zone g.timezone) between 9 and 19
         and exists (select 1 from group_balances b where b.group_id = m.group_id and b.member_id = m.id and b.amount_minor < 0)

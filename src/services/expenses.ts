@@ -63,7 +63,7 @@ export async function* everyExpense(tx: Reader, groupId: string, where?: SQL): A
 const inputOf = (e: SaveExpense, s: SaveExpense['shares'][number]) => (e.splitType === 'itemized' ? null : e.splitType === 'equal' ? 1n : s.inputValue);
 
 /** Writes who paid, who shares and the items of one or many new expenses, with one statement for each table. */
-async function writeLines(tx: Tx, list: readonly { input: SaveExpense; counted: CountedExpense }[]): Promise<void> {
+export async function writeLines(tx: Tx, list: readonly { input: SaveExpense; counted: CountedExpense }[]): Promise<void> {
   await tx.insert(expensePayers).values(list.flatMap(({ input: e, counted }) => e.payers.map((p) => ({ expenseId: e.id, memberId: p.memberId, amountMinor: p.amountMinor, countedMinor: counted.payers.get(p.memberId)! }))));
   await tx.insert(expenseShares).values(list.flatMap(({ input: e, counted }) => e.shares.map((s) => ({
     expenseId: e.id, memberId: s.memberId, amountMinor: s.amountMinor, countedMinor: counted.shares.get(s.memberId)!, inputValue: inputOf(e, s), locked: e.splitType === 'exact' && s.locked,
@@ -176,6 +176,27 @@ export async function setDeleted(tx: Tx, actor: Actor, id: string, deleted: bool
   const after = await loadExpense(tx, id);
   await log(tx, { groupId: before.groupId, actor, action: deleted ? 'deleted' : 'restored', entityType: 'expense', entityId: id, before, after });
   return after;
+}
+
+/** Paid something or had a share. Both halves use an index that starts with the member. */
+export const involves = (ids: readonly string[]): SQL => {
+  const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
+  return sql`(exists (select 1 from expense_payers x where x.expense_id = ${expenses.id} and x.member_id in (${list})) or exists (select 1 from expense_shares x where x.expense_id = ${expenses.id} and x.member_id in (${list})))`;
+};
+const recordsOf = (groupId: string, memberId: string) => and(eq(expenses.groupId, groupId), isNull(expenses.deletedAt), involves([memberId]));
+export const countRecords = (tx: Reader, groupId: string, memberId: string): Promise<number> => tx.$count(expenses, recordsOf(groupId, memberId));
+/** Deletes every expense and payment somebody is in. Each has its own line in the history, so each can be brought back. */
+export async function deleteRecords(tx: Tx, actor: Actor, groupId: string, memberId: string): Promise<number> {
+  const { group } = await groupForWrite(tx, groupId, actor.id);
+  for (let done = 0; ;) {
+    const list = await loadExpenses(tx, recordsOf(groupId, memberId), { limit: 500 });
+    if (!list.length) return done;
+    const now = new Date();
+    await tx.update(expenses).set({ deletedAt: now, updatedAt: now, updatedBy: actor.id, version: sql`${expenses.version} + 1` }).where(inArray(expenses.id, list.map((e) => e.id)));
+    await applyDelta(tx, groupId, list.map((e) => ({ before: e.counted ? countedExpense(e, group.currency) : null, after: null })), -list.length);
+    await log(tx, ...list.map((e) => ({ groupId, actor, action: 'deleted', entityType: 'expense', entityId: e.id, before: e, after: { ...e, deletedAt: now.toISOString(), updatedAt: now.toISOString(), version: e.version + 1 } })));
+    done += list.length;
+  }
 }
 
 /** Takes back everything that was saved together: settling a whole group, or an import. */

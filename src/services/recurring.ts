@@ -1,6 +1,6 @@
 import { expenseFromTemplate, nextOccurrence, RuleError, todayIn, zSaveRecurring, type Template } from '@app/contract';
 import { MoneyError } from '@app/money';
-import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db';
 import { groups, members, recurringRules, recurringRuns } from '../db/schema';
 import { ApiError } from '../errors';
@@ -12,6 +12,9 @@ export const readTemplate = (json: unknown): Template => zSaveRecurring.shape.te
 type Rule = typeof recurringRules.$inferSelect;
 export const scheduleOf = (r: Pick<Rule, 'frequency' | 'interval' | 'startOn' | 'untilOn' | 'maxCount'>) =>
   ({ frequency: r.frequency, interval: r.interval, startOn: r.startOn, untilOn: r.untilOn, maxCount: r.maxCount });
+
+/** Somebody still has the group outside their archive. Once everyone has put it away, nothing is added to it. */
+const inUse = sql`(select coalesce(bool_or(m.archived_at is null), true) from members m where m.group_id = ${groups.id} and m.active and m.user_id is not null)`;
 
 async function writer(tx: Tx, rule: Rule) {
   const linked = await tx.select({ userId: members.userId, name: members.name, role: members.role }).from(members)
@@ -27,7 +30,7 @@ async function writer(tx: Tx, rule: Rule) {
 export async function runDueRules(db: Db, rates: RateService, now = new Date(), onlyRule?: string): Promise<string[]> {
   const horizon = new Date(now.getTime() + 24 * 3600_000).toISOString().slice(0, 10);
   const due = await db.select({ id: recurringRules.id, groupId: recurringRules.groupId, template: recurringRules.template, currency: groups.currency }).from(recurringRules)
-    .innerJoin(groups, and(eq(groups.id, recurringRules.groupId), isNull(groups.deletedAt), isNull(groups.archivedAt)))
+    .innerJoin(groups, and(eq(groups.id, recurringRules.groupId), isNull(groups.deletedAt), inUse))
     .where(and(eq(recurringRules.active, true), isNull(recurringRules.deletedAt), lte(recurringRules.nextOn, horizon), onlyRule ? eq(recurringRules.id, onlyRule) : undefined)).limit(500);
   const touched = new Set<string>();
 

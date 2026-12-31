@@ -8,7 +8,7 @@ import { notFound } from '../errors';
 const isoOrNull = (d: Date | null) => (d ? d.toISOString() : null);
 
 export function memberRecord(m: typeof members.$inferSelect): Member {
-  const { updatedAt: _u, createdAt: _c, remindedOn: _r, ...rest } = m;
+  const { updatedAt: _u, createdAt: _c, remindedOn: _r, archivedAt: _a, ...rest } = m;
   return rest;
 }
 
@@ -22,7 +22,7 @@ const PEOPLE = `'id', m.id, 'groupId', m.group_id, 'userId', m.user_id, 'friendI
 export async function groupsFor(tx: Reader, userId: string, only?: string | string[]): Promise<Group[]> {
   if (Array.isArray(only) && !only.length) return [];
   const rows = await tx.select({
-    group: groups, myMemberId: members.id, myRole: members.role,
+    group: groups, myMemberId: members.id, myRole: members.role, myArchivedAt: members.archivedAt,
     joinRequests: sql<number>`case when ${members.role} = 'owner' then (select count(*)::int from join_requests j where j.group_id = groups.id and j.declined_at is null) else 0 end`,
     members: jsonList<Member>(PEOPLE, 'members m left join users u on u.id = m.user_id where m.group_id = groups.id', 'm.created_at, m.id'),
     balances: jsonList<{ memberId: string; currency: string; amountMinor: string }>(
@@ -34,14 +34,14 @@ export async function groupsFor(tx: Reader, userId: string, only?: string | stri
     .where(and(eq(members.userId, userId), eq(members.active, true), isNull(groups.deletedAt), only ? inArray(groups.id, [only].flat()) : undefined))
     .orderBy(asc(groups.createdAt), asc(groups.id));
 
-  return rows.map(({ group, balances: b, pairs: p, ...rest }) => {
+  return rows.map(({ group, balances: b, pairs: p, myArchivedAt, ...rest }) => {
     const { deletedAt: _d, publicTokenHash, ...g } = group;
     const balances = b.map((x) => ({ ...x, amountMinor: BigInt(x.amountMinor) }));
     const pairs = p.map((x) => ({ ...x, lowOwes: BigInt(x.lowOwes) }));
     return {
       ...g, ...rest, balances, debts: debtsFrom({ balances, pairs }, g.simplifyDebts), publicLink: publicTokenHash !== null,
       defaultSplit: g.defaultSplit as Group['defaultSplit'],
-      archivedAt: isoOrNull(g.archivedAt), createdAt: g.createdAt.toISOString(), updatedAt: g.updatedAt.toISOString(),
+      archivedAt: isoOrNull(myArchivedAt), createdAt: g.createdAt.toISOString(), updatedAt: g.updatedAt.toISOString(),
     };
   });
 }

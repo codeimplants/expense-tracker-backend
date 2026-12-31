@@ -22,7 +22,7 @@ export async function takePlace(tx: Tx, { groupId, person, memberId, free, role 
     return { how: 'claimed', memberId: target.id, name: target.name };
   }
   if (former) {
-    await tx.update(members).set({ active: true, updatedAt: new Date(), version: former.version + 1 }).where(eq(members.id, former.id));
+    await tx.update(members).set({ active: true, archivedAt: null, updatedAt: new Date(), version: former.version + 1 }).where(eq(members.id, former.id));
     return { how: 'joined', memberId: former.id, name: former.name };
   }
   const id = uuidv7();

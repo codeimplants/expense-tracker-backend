@@ -9,7 +9,7 @@ import { attachments, comments, expenses, members } from '../db/schema';
 import { ApiError, idTaken, invalid, notFound, stale } from '../errors';
 import { groupAccess, groupForWrite } from '../permissions';
 import { log, notify } from '../services/activity';
-import { addMany, loadExpense, loadExpenses, recount, saveExpense, setDeleted, undoBatch } from '../services/expenses';
+import { addMany, involves, loadExpense, loadExpenses, recount, saveExpense, setDeleted, undoBatch } from '../services/expenses';
 import { groupFor } from '../services/groups';
 import { cursor, params, zExpenseCursor, zExplainCursor, zLimit, zVersionQuery } from './util';
 import { currentTotal } from '../services/totals';
@@ -22,11 +22,6 @@ async function expenseAccess(db: Reader, id: string, userId: string) {
 }
 const olderThan = (c: [string, string, string] | undefined): SQL | undefined =>
   (c ? sql`(${expenses.occurredOn}, ${expenses.createdAt}, ${expenses.id}) < (${c[0]}::date, ${c[1]}::timestamptz, ${c[2]}::uuid)` : undefined);
-/** Paid something or had a share. Both halves use an index that starts with the member. */
-const involves = (ids: readonly string[]): SQL => {
-  const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
-  return sql`(exists (select 1 from expense_payers x where x.expense_id = ${expenses.id} and x.member_id in (${list})) or exists (select 1 from expense_shares x where x.expense_id = ${expenses.id} and x.member_id in (${list})))`;
-};
 
 export async function expenseRoutes(app: FastifyInstance, { db, bus }: Services) {
   /** One page of a group, newest first. */

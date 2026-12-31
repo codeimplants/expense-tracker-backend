@@ -3,13 +3,14 @@ import { and, asc, count, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizz
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Actor, Services } from '../context';
-import type { Tx } from '../db';
+import type { Reader, Tx } from '../db';
 import { categories, expenses, friends, groups, members, users } from '../db/schema';
 import { ApiError, idTaken, invalid, notFound, stale } from '../errors';
 import { groupAccess, groupForWrite } from '../permissions';
 import { log, notify, plain } from '../services/activity';
-import { recount } from '../services/expenses';
+import { countRecords, deleteRecords, recount } from '../services/expenses';
 import { groupFor, groupsFor, memberRecord, usesRates } from '../services/groups';
+import { takeOver } from '../services/merging';
 import { hashToken, newJoinCode, newToken } from '../services/tokens';
 import { hasBalance } from '../services/totals';
 import { params } from './util';
@@ -30,6 +31,8 @@ export async function newMemberValues(tx: Tx, actor: Actor, input: Source) {
   }
   return { friendId: null, userId: null, email: null, phone: null, upiId: null };
 }
+
+const archive = (tx: Reader, memberId: string, on: boolean) => tx.update(members).set({ archivedAt: on ? new Date() : null }).where(eq(members.id, memberId));
 
 export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config }: Services) {
   app.get('/v1/overview', async (req) => {
@@ -80,12 +83,15 @@ export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config
       if (isNewCurrency && (await usesRates(tx, id))) {
         throw new ApiError(409, 'rates_in_use', 'Some expenses use a rate for the current currency. Use “Convert currency” to change it.');
       }
-      checkDefaultSplit(body.defaultSplit, new Set(before.members.filter((m) => m.active).map((m) => m.id)));
+      // The app sends the saved split back as it was. Without somebody who left since, it means nothing any more.
+      const gone = new Set(before.members.filter((m) => !m.active).map((m) => m.id));
+      const defaultSplit = body.defaultSplit?.people.some((p) => gone.has(p.memberId)) ? null : body.defaultSplit;
+      checkDefaultSplit(defaultSplit, new Set(before.members.map((m) => m.id)));
       await tx.update(groups).set({
         name: body.name, type: body.type, currency: body.currency, color: body.color, simplifyDebts: body.simplifyDebts,
-        archivedAt: body.archived ? (before.archivedAt ? new Date(before.archivedAt) : new Date()) : null,
-        defaultSplit: plain(body.defaultSplit), updatedAt: new Date(), version: before.version + 1,
+        defaultSplit: plain(defaultSplit), updatedAt: new Date(), version: before.version + 1,
       }).where(eq(groups.id, id));
+      if (body.archived !== undefined && body.archived !== (before.archivedAt !== null)) await archive(tx, before.myMemberId, body.archived);
       const after = await groupFor(tx, actor.id, id);
       await log(tx, { groupId: id, actor, action: 'updated', entityType: 'group', entityId: id, before: groupSnapshot(before), after: groupSnapshot(after) });
       return after;
@@ -174,7 +180,7 @@ export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config
         const back = from.userId ? all.find((m) => m.userId === from.userId) : undefined;
         if (back?.active) throw new ApiError(409, 'already_member', `${back.name} is already in this group.`);
         if (back) {
-          const [again] = await tx.update(members).set({ active: true, version: back.version + 1, updatedAt: new Date() }).where(eq(members.id, back.id)).returning();
+          const [again] = await tx.update(members).set({ active: true, archivedAt: null, version: back.version + 1, updatedAt: new Date() }).where(eq(members.id, back.id)).returning();
           await log(tx, { groupId: id, actor, action: 'created', entityType: 'member', entityId: back.id, after: { name: back.name } });
           return memberRecord(again!);
         }
@@ -192,7 +198,9 @@ export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config
         if (group.hidden) throw invalid('This balance is between two people, so nobody can be removed.');
         if (row.userId === actor.id) throw invalid('Use “Leave group” to remove yourself.');
         if (row.role === 'owner') throw invalid(`${row.name} is an admin. Take that away first, then remove them.`);
-        if (await hasBalance(tx, id, memberId)) throw new ApiError(409, 'has_debts', `${row.name} still has a balance in this group. Settle up first.`);
+        // Older versions of the app do not ask what to do with the records.
+        if (body.records === 'delete') await deleteRecords(tx, actor, id, memberId);
+        else if (!body.records && (await hasBalance(tx, id, memberId))) throw new ApiError(409, 'has_debts', `${row.name} still has a balance in this group. Settle up first.`);
       }
       const [saved] = await tx.update(members).set({
         name: body.name, email: body.email, phone: body.phone, upiId: body.upiId, defaultWeight: body.defaultWeight, active: body.active,
@@ -204,6 +212,21 @@ export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config
     });
     bus.group(id);
     return result;
+  });
+
+  /** How many expenses and payments somebody is in, to ask what should happen to them before that person is removed. */
+  app.get('/v1/groups/:id/members/:memberId/records', async (req) => {
+    const { id, memberId } = params(req, 'id', 'memberId');
+    await groupAccess(db, id, req.actor.id, 'read');
+    return { count: await countRecords(db, id, memberId) };
+  });
+
+  /** “This is me”: a person without an account, such as a name from an import, becomes the one who asks. */
+  app.post('/v1/groups/:id/members/:memberId/take-over', async (req) => {
+    const { id, memberId } = params(req, 'id', 'memberId');
+    await db.transaction((tx) => takeOver(tx, req.actor, id, memberId));
+    bus.group(id);
+    return groupFor(db, req.actor.id, id);
   });
 
   /** Admins decide who can do what, and can make others admins too. A group always keeps at least one. */
@@ -236,6 +259,17 @@ export async function groupRoutes(app: FastifyInstance, { db, bus, rates, config
     const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
     const { member } = await groupAccess(db, id, req.actor.id, 'read');
     await db.update(members).set({ remindersEnabled: enabled, version: sql`${members.version} + 1` }).where(eq(members.id, member.id));
+    bus.user(req.actor.id);
+    return { ok: true };
+  });
+
+  /** Puts the group in your own archive, or takes it out. The others in it notice nothing. */
+  app.put('/v1/groups/:id/archive', async (req) => {
+    const { id } = params(req, 'id');
+    const { archived } = z.object({ archived: z.boolean() }).parse(req.body);
+    const { group, member } = await groupAccess(db, id, req.actor.id, 'read');
+    if (group.hidden) throw invalid('This balance is between you and a friend, so there is no group to archive.');
+    if (archived !== (member.archivedAt !== null)) await archive(db, member.id, archived);
     bus.user(req.actor.id);
     return { ok: true };
   });
