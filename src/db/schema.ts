@@ -79,6 +79,7 @@ export const groups = pgTable('groups', {
   type: text('type', { enum: ['home', 'trip', 'couple', 'event', 'other'] }).notNull(),
   currency: text('currency').notNull(),
   color: text('color').notNull(),
+  photoId: uuid('photo_id'), // the attachment shown as the group's picture
   timezone: text('timezone').notNull().default('Asia/Kolkata'), // decides when a future-dated expense starts to count
   simplifyDebts: boolean('simplify_debts').notNull().default(false),
   hidden: boolean('hidden').notNull().default(false), // the two-person group behind a friend

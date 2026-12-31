@@ -1,7 +1,8 @@
 import { uuidv7 } from '@app/contract';
-import { activityLog, expenses } from '../../src/db/schema';
+import { activityLog, attachments, expenses } from '../../src/db/schema';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
+import { tidy } from '../../src/services/jobs';
 import { edit, expenseBody, groupBody, makeGroup, setRole, setup } from './helpers';
 
 const ctx = setup('access');
@@ -167,4 +168,31 @@ it('refuses other sites', async () => {
   // A browser there may not read an answer, and a change is not even tried.
   expect((await ctx.app.inject({ url: '/v1/config', headers })).headers['access-control-allow-origin']).toBeUndefined();
   expect((await ctx.app.inject({ method: 'POST', url: '/v1/auth/refresh', headers })).statusCode).toBe(403);
+});
+
+it('lets people who can edit give the group a picture', async () => {
+  const [ann, vic, eve] = [await ctx.signUp('Anya'), await ctx.signUp('Vihaan'), await ctx.signUp('Esha')];
+  const g = await makeGroup(ctx, [ann, vic]);
+  await setRole(ctx, g.m.Vihaan!, 'read');
+  const picture = async () => (await vic.get(`/v1/groups/${g.id}`)).body.photoId;
+  const [first, second, loose] = [uuidv7(), uuidv7(), uuidv7()];
+  expect(await picture()).toBeNull();
+  expect((await upload(eve.token, uuidv7(), `groupId=${g.id}&use=group`)).statusCode).toBe(404);
+  expect((await upload(vic.token, uuidv7(), `groupId=${g.id}&use=group`)).statusCode).toBe(403);
+  expect((await upload(ann.token, uuidv7(), `groupId=${g.id}&use=group&expenseId=${uuidv7()}`)).statusCode).toBe(422);
+  expect(await picture()).toBeNull();
+  for (const id of [first, first, second]) expect((await upload(ann.token, id, `groupId=${g.id}&use=group`)).statusCode).toBe(200);
+  expect(await picture()).toBe(second);
+  expect((await upload(ann.token, loose, `groupId=${g.id}`)).statusCode).toBe(200);
+  expect(await picture()).toBe(second);
+  expect((await vic.get(`/v1/attachments/${second}`)).status).toBe(200);
+
+  await tidy(ctx.services, new Date(Date.now() + 4 * 86400_000));
+  expect((await ctx.db.select().from(attachments).where(eq(attachments.groupId, g.id))).map((a) => a.id)).toEqual([second]);
+
+  expect((await vic.del(`/v1/attachments/${second}`)).status).toBe(403);
+  expect((await ann.del(`/v1/attachments/${second}`)).status).toBe(200);
+  expect(await picture()).toBeNull();
+  const said = await ctx.db.select().from(activityLog).where(eq(activityLog.groupId, g.id)).orderBy(activityLog.createdAt);
+  expect(said.filter((a) => a.entityType === 'photo').map((a) => a.action)).toEqual(['created', 'updated', 'deleted']);
 });

@@ -79,9 +79,9 @@ export async function sendReminders({ db, mailer, bus, config }: Services, now =
 /** Removes what nobody can use any more. */
 export async function tidy({ db, storage }: Pick<Services, 'db' | 'storage'>, now = new Date()): Promise<void> {
   const ago = (days: number) => new Date(now.getTime() - days * 86400_000);
-  // Photos that were uploaded but never saved with an expense.
+  // Photos that were uploaded but never saved with an expense, and pictures a group no longer uses.
   for (;;) {
-    const old = await db.select().from(attachments).where(and(isNull(attachments.expenseId), lt(attachments.createdAt, ago(3)))).limit(200);
+    const old = await db.select().from(attachments).where(and(isNull(attachments.expenseId), lt(attachments.createdAt, ago(3)), sql`not exists (select 1 from groups g where g.photo_id = ${attachments.id})`)).limit(200);
     for (const a of old) await storage.remove(a.storageKey);
     if (old.length) await db.delete(attachments).where(inArray(attachments.id, old.map((a) => a.id)));
     if (old.length < 200) break;

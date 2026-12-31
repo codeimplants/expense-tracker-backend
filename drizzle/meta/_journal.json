@@ -15,6 +15,13 @@
       "when": 1798654447167,
       "tag": "0001_join_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798696796652,
+      "tag": "0002_group_photo",
+      "breakpoints": true
     }
   ]
 }

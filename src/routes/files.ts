@@ -1,5 +1,5 @@
 import { zId } from '@app/contract';
-import { attachments, expenses } from '../db/schema';
+import { attachments, expenses, groups } from '../db/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -20,7 +20,9 @@ export async function fileRoutes(app: FastifyInstance, { db, bus, storage, confi
 
   app.put('/v1/attachments/:id', { config: { rateLimit: { max: 60 * config.rateLimitScale, timeWindow: '1 minute' } } }, async (req) => {
     const { id } = params(req, 'id');
-    const { groupId, expenseId } = z.object({ groupId: zId, expenseId: zId.optional() }).parse(req.query);
+    // `use=group` makes it the picture of the group. The one before it is no longer used, so `tidy` removes it later.
+    const { groupId, expenseId, use } = z.object({ groupId: zId, expenseId: zId.optional(), use: z.literal('group').optional() }).parse(req.query);
+    if (use && expenseId) throw invalid('A photo belongs to an expense or to the group, not both.');
     await groupAccess(db, groupId, req.actor.id, 'write');
     const file = await req.file();
     if (!file) throw invalid('Choose a photo to upload.');
@@ -35,19 +37,24 @@ export async function fileRoutes(app: FastifyInstance, { db, bus, storage, confi
     const storageKey = await storage.put(groupId, data, mime);
     try {
       await db.transaction(async (tx) => {
-        await groupForWrite(tx, groupId, req.actor.id);
+        const { group } = await groupForWrite(tx, groupId, req.actor.id);
+        if (use && group.hidden) throw invalid('A balance between two people has no picture.');
         if (expenseId) {
           const [e] = await tx.select().from(expenses).where(and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId)));
           if (!e) throw notFound('That expense');
         }
         await tx.insert(attachments).values({ id, groupId, expenseId: expenseId ?? null, uploadedBy: req.actor.id, storageKey, mime, bytes: data.length });
         if (expenseId) await log(tx, { groupId, actor: req.actor, action: 'created', entityType: 'receipt', entityId: id, after: { expenseId } });
+        if (use) {
+          await tx.update(groups).set({ photoId: id, updatedAt: new Date() }).where(eq(groups.id, groupId));
+          await log(tx, { groupId, actor: req.actor, action: group.photoId ? 'updated' : 'created', entityType: 'photo', entityId: groupId });
+        }
       });
     } catch (e) {
       await storage.remove(storageKey).catch(() => {}); // what went wrong first is what matters
       throw e;
     }
-    if (expenseId) bus.group(groupId);
+    if (expenseId || use) bus.group(groupId);
     return { id, expenseId: expenseId ?? null };
   });
 
@@ -62,9 +69,12 @@ export async function fileRoutes(app: FastifyInstance, { db, bus, storage, confi
   app.delete('/v1/attachments/:id', async (req) => {
     const a = await find(params(req, 'id').id, req.actor.id, 'write');
     await db.transaction(async (tx) => {
-      await groupForWrite(tx, a.groupId, req.actor.id);
+      const { group } = await groupForWrite(tx, a.groupId, req.actor.id);
       await tx.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, a.id));
-      await log(tx, { groupId: a.groupId, actor: req.actor, action: 'deleted', entityType: 'receipt', entityId: a.id, before: { expenseId: a.expenseId } });
+      if (group.photoId === a.id) {
+        await tx.update(groups).set({ photoId: null, updatedAt: new Date() }).where(eq(groups.id, a.groupId));
+        await log(tx, { groupId: a.groupId, actor: req.actor, action: 'deleted', entityType: 'photo', entityId: a.groupId });
+      } else await log(tx, { groupId: a.groupId, actor: req.actor, action: 'deleted', entityType: 'receipt', entityId: a.id, before: { expenseId: a.expenseId } });
     });
     bus.group(a.groupId);
     return { ok: true };
